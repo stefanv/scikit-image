@@ -29,4 +29,4 @@ from skimage._doctest_adapters import adapt_doctests, returns_shim
 
 adapt_doctests(globals())
 
-regionprops = returns_shim(regionprops)
+regionprops = returns_shim(regionprops, __name__)

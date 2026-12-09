@@ -10,7 +10,7 @@ from _skimage2._shared.utils import deprecate_parameter, DEPRECATED
 from _skimage2.io._io import _remove_plugin_param_template
 from _skimage2.io.manage_plugins import call_plugin, _hide_plugin_deprecation_warnings
 
-# Import registers the shim ImageCollection, for `as_shim`.
+# Import makes the shim ImageCollection, for `as_shim` to return.
 from . import collection  # noqa: F401
 
 __all__ = [

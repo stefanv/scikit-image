@@ -14,7 +14,7 @@ __all__ = [
     'STAR_SHAPE',
 ]
 
-# Make the shim classes for the base classes first.
+# Importing `util` makes the shim class of the base class.
 from . import util  # noqa: F401
 from skimage._doctest_adapters import adapt_doctests
 

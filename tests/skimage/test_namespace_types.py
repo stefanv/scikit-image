@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import os
+import sys
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ import pytest
 import _skimage2
 import skimage
 from _skimage2.transform._geometric import TRANSFORMS
-from skimage._doctest_adapters import _IMPL_TO_SHIM
+from skimage._doctest_adapters import _SHIM_FOR_IMPL
 
 
 SRC = np.array(
@@ -155,6 +156,16 @@ def test_factory_returns_namespace_class(ns, subpackage, cls_name, make):
     assert type(make(ns)) is getattr(module, cls_name)
 
 
+def test_failed_estimation_is_shared():
+    # v1 and v2 share FailedEstimation, so a failed v1 estimate returns it.
+    from _skimage2._shared.utils import FailedEstimation
+
+    result = skimage.transform.estimate_transform(
+        'affine', np.ones((4, 2)), np.ones((4, 2))
+    )
+    assert type(result) is FailedEstimation
+
+
 SUBPACKAGES = [
     'color',
     'data',
@@ -198,7 +209,9 @@ def test_v1_classes_are_v1():
         if cls.__module__.split('.')[0] == 'skimage':
             continue  # cls already v1
         # Exceptions stay shared, so that v1 code can catch them from v2 code.
-        if not issubclass(cls, BaseException):
+        # Protocols stay shared; they only describe other classes.
+        shared = issubclass(cls, BaseException) or getattr(cls, '_is_protocol', False)
+        if not shared:
             v2.append(name)
     assert v2 == []
 
@@ -256,15 +269,46 @@ def test_v1_class_hierarchy_frozen():
 
 
 def test_v1_shim_classes_findable():
-    # Every public shim class is at its module and name, for pickle and doctests.
+    # Each shim class is at its module and name, for pickle and doctests.
     _v1_classes()  # Import all v1 shim modules.
     lost = []
-    for shim_class in _IMPL_TO_SHIM.values():
-        if shim_class.__module__.startswith('skimage.tests'):
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
+        if impl_class.__module__.startswith('_skimage2.tests'):
             continue  # Made by tests of the shim machinery.
-        if shim_class.__qualname__.startswith('_'):
-            continue  # Private classes need not be importable.
+        name = shim_class.__qualname__
         module = importlib.import_module(shim_class.__module__)
-        if getattr(module, shim_class.__qualname__, None) is not shim_class:
-            lost.append(f'{shim_class.__module__}.{shim_class.__qualname__}')
+        if getattr(module, name, None) is not shim_class:
+            lost.append(f'{module.__name__}.{name}')
     assert lost == []
+
+
+def test_v1_shim_modules_import_parent_owners():
+    # Importing one shim module must make the shim classes of its parents;
+    # `adapt_doctests` raises otherwise.  So the module of each shim class
+    # imports a module that exports each shim parent, unless it exports the
+    # parent itself.
+    _v1_classes()  # Import all v1 shim modules.
+    shim_classes = set(_SHIM_FOR_IMPL.values())
+    missing = []
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
+        if impl_class.__module__.startswith('_skimage2.tests'):
+            continue  # Made by tests of the shim machinery.
+        module = sys.modules[shim_class.__module__]
+        imported = [module] + [v for v in vars(module).values() if inspect.ismodule(v)]
+        for parent in shim_class.__bases__:
+            if parent not in shim_classes:
+                continue  # The implementation class, or a non-shim base.
+            if not any(getattr(m, parent.__name__, None) is parent for m in imported):
+                missing.append(f'{module.__name__} -> {parent.__qualname__}')
+    assert missing == []
+
+
+def test_shim_classes_add_no_instance_state():
+    # `as_shim` changes `__class__`, so shim classes must build instances as
+    # their implementation classes do.  Doctest copies of `__init__` share the
+    # code of the original.
+    _v1_classes()  # Import all v1 shim modules.
+    for impl_class, shim_class in list(_SHIM_FOR_IMPL.items()):
+        for name in ('__init__', '__new__'):
+            impl_code = getattr(getattr(impl_class, name), '__code__', None)
+            assert getattr(getattr(shim_class, name), '__code__', None) is impl_code

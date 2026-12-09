@@ -12,6 +12,7 @@ from _skimage2.transform._geometric import (
     matrix_transform as matrix_transform,
 )  # noqa: F401
 
+# `_HMatrixTransform` is unused, but importing it makes its shim class here.
 from _skimage2.transform._geometric import (  # noqa: F401
     _GeometricTransform,
     _HMatrixTransform,
@@ -24,32 +25,21 @@ from _skimage2.transform._geometric import (  # noqa: F401
 )
 
 
-from skimage._doctest_adapters import adapt_doctests, as_shim, returns_shim
+from skimage._doctest_adapters import adapt_doctests, returns_shim, _shim_class
 
 adapt_doctests(globals())
 
-
-# The `_skimage2` `__add__` returns the `_skimage2` ProjectiveTransform when
-# the two transform types differ.
-_ski2_ptf__add__ = ProjectiveTransform.__add__
-
-
-def _ptf__add__(self, other):
-    """Combine this transformation with another."""
-    return as_shim(_ski2_ptf__add__(self, other))
-
-
-# The other projective transforms inherit `__add__` from the shim
-# ProjectiveTransform.
-ProjectiveTransform.__add__ = _ptf__add__
+# The `_skimage2` `__add__` returns the `_skimage2` ProjectiveTransform when the
+# two transform types differ.  The other shim transforms inherit this `__add__`.
+ProjectiveTransform.__add__ = returns_shim(ProjectiveTransform.__add__, __name__)
 
 
 # Refill transforms from our own (shimmed) transform definitions.
-TRANSFORMS = {k: globals()[v.__name__] for k, v in _SKI2_TRANSFORMS.items()}
+TRANSFORMS = {k: _shim_class(v) for k, v in _SKI2_TRANSFORMS.items()}
 
 PiecewiseAffineTransform._affine_class = AffineTransform
 
-estimate_transform = returns_shim(estimate_transform)
+estimate_transform = returns_shim(estimate_transform, __name__)
 
 
 __all__ = [

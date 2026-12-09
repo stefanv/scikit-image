@@ -18,5 +18,5 @@ from skimage._doctest_adapters import adapt_doctests, returns_shim
 
 adapt_doctests(globals())
 
-rag_mean_color = returns_shim(rag_mean_color)
-rag_boundary = returns_shim(rag_boundary)
+rag_mean_color = returns_shim(rag_mean_color, __name__)
+rag_boundary = returns_shim(rag_boundary, __name__)

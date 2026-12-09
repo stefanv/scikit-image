@@ -5,13 +5,14 @@ import typing
 
 import numpy as np
 
+from _skimage2._shared.utils import FailedEstimation
+from skimage import _doctest_adapters
 from skimage._doctest_adapters import (
     _adapt_doctest_doc,
     _adapt_obj_doctest,
     adapt_doctests,
     as_shim,
     returns_shim,
-    shim_wraps,
 )
 
 import pytest
@@ -123,7 +124,8 @@ def test_adapt_obj_doctest_class_uses_proxy_without_mutating_impl():
     assert Impl.__module__ == '_skimage2.tests.example'
     in_doc = Impl.__doc__
     assert '_skimage2' in in_doc
-    bound = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    bound = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
     assert bound is not Impl
     assert issubclass(bound, Impl)
     assert bound.__doc__ == in_doc.replace('_skimage2', 'skimage')
@@ -241,7 +243,8 @@ def test_adapt_obj_doctest_adapts_method_docstrings():
             """No references here."""
             return 0
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
 
     # Class-level doc adapted
     assert proxy.__doc__ == Impl.__doc__.replace('_skimage2', 'skimage')
@@ -275,7 +278,8 @@ def test_adapt_obj_doctest_adapts_classmethod_docstrings():
             """
             return cls()
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
 
     proxy_create = vars(proxy).get('create')
     assert proxy_create is not None, 'classmethod should be on proxy, not inherited'
@@ -299,7 +303,8 @@ def test_adapt_obj_doctest_adapts_staticmethod_docstrings():
             """
             return x * 2
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
 
     proxy_helper = vars(proxy).get('helper')
     assert proxy_helper is not None, 'staticmethod should be on proxy, not inherited'
@@ -326,7 +331,8 @@ def test_adapt_obj_doctest_class_method_without_skimage_ref_not_copied():
             """No namespace references."""
             return 1
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
 
     # 'plain' should NOT appear in the proxy's own dict — it is inherited
     assert 'plain' not in vars(proxy)
@@ -349,7 +355,8 @@ def test_adapt_obj_doctest_adapts_init_docstring():
             """
             self.x = x
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
 
     # __init__ docstring adapted
     proxy_init = vars(proxy).get('__init__')
@@ -373,7 +380,8 @@ def test_adapt_obj_doctest_always_wraps_class_without_doc_rewrite():
             """Also plain."""
             return 1
 
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
     assert proxy is not Impl
     assert issubclass(proxy, Impl)
     assert proxy.__module__ == 'skimage.tests.example'
@@ -389,7 +397,8 @@ def test_adapt_obj_doctest_always_wraps_class_with_none_doc():
         pass
 
     Impl.__doc__ = None  # Simulates optimize doctest strips.
-    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example')
+    ns = {'Impl': Impl, '__name__': 'skimage.tests.example'}
+    proxy = _adapt_obj_doctest(Impl, shim_module='skimage.tests.example', ns=ns)
     assert proxy is not Impl
     assert issubclass(proxy, Impl)
     assert proxy.__module__ == 'skimage.tests.example'
@@ -406,48 +415,6 @@ def test_adapt_obj_doctest_leaves_shim_local_class_unchanged():
     assert out is AlreadyShimmed
 
 
-def test_shim_wraps():
-    """shim_wraps copies wrapper metadata but keeps the enclosing __module__."""
-
-    def impl(a, b=1):
-        """Implementation docstring."""
-        return a + b
-
-    impl.__module__ = '_skimage2.tests.example'
-
-    @shim_wraps(impl)
-    def wrapper(*args, **kwargs):
-        return impl(*args, **kwargs)
-
-    assert wrapper.__module__ == __name__
-    assert wrapper.__name__ == impl.__name__
-    assert wrapper.__qualname__ == impl.__qualname__
-    assert wrapper.__doc__ == impl.__doc__
-    assert wrapper.__annotations__ == impl.__annotations__
-    assert wrapper.__wrapped__ is impl
-    assert wrapper(1, b=2) == 3
-    assert str(inspect.signature(wrapper)) == str(inspect.signature(impl))
-
-
-def test_shim_wraps_keeps_module_for_closures():
-    """A wrapper defined inside a function still keeps the module __name__."""
-
-    def impl():
-        """Implementation docstring."""
-        return 1
-
-    impl.__module__ = '_skimage2.tests.example'
-
-    def make():
-        @shim_wraps(impl)
-        def wrapper():
-            return impl()
-
-        return wrapper
-
-    assert make().__module__ == __name__
-
-
 def test_as_shim():
     @_as_impl
     class Impl:
@@ -457,27 +424,47 @@ def test_as_shim():
     adapt_doctests(ns)
     obj = Impl()
     assert as_shim(obj) is obj
-    assert type(obj) is ns['Impl']
+    ns_impl = ns['Impl']
+    assert type(obj) is ns_impl
     items = as_shim([Impl(), Impl()])
-    assert [type(item) for item in items] == [ns['Impl']] * 2
+    assert len(items) == 2
+    for item in items:
+        assert type(item) is ns_impl
     other = object()
     assert as_shim(other) is other
 
 
-def test_as_shim_refuses_shim_init():
+def test_as_shim_does_not_make_shim_classes():
     @_as_impl
-    class Impl:
+    class NoShim:
         pass
 
-    ns = {'Impl': Impl, '__name__': 'skimage.tests.example_shim_init'}
-    adapt_doctests(ns)
+    # No shim module adapts `NoShim`, so it has no shim class.
+    obj = NoShim()
+    with pytest.raises(ValueError, match='NoShim has no shim class'):
+        as_shim(obj)
+    assert type(obj) is NoShim
+    assert NoShim not in _doctest_adapters._SHIM_FOR_IMPL
 
-    def __init__(self):
-        self.extra = 1
 
-    ns['Impl'].__init__ = __init__
-    with pytest.raises(TypeError, match='must not define __init__'):
-        as_shim(Impl())
+def test_adapt_doctests_refuses_parent_without_owner():
+    @_as_impl
+    class Parent:
+        pass
+
+    @_as_impl
+    class Child(Parent):
+        pass
+
+    # No shim module has built the shim class of `Parent`.
+    with pytest.raises(TypeError, match='import the shim module that exports Parent'):
+        adapt_doctests({'Child': Child, '__name__': 'skimage.tests.example_orphan'})
+
+
+def test_as_shim_passes_shared_classes():
+    obj = FailedEstimation('Example failure')
+    assert as_shim(obj) is obj
+    assert type(obj) is FailedEstimation
 
 
 def test_as_shim_allows_doctest_copy_of_init():
@@ -492,8 +479,13 @@ def test_as_shim_allows_doctest_copy_of_init():
 
     ns = {'Impl': Impl, '__name__': 'skimage.tests.example_init_copy'}
     adapt_doctests(ns)
-    assert '__init__' in vars(ns['Impl'])  # Copy with adapted docstring.
-    assert type(as_shim(Impl())) is ns['Impl']
+    shim = ns['Impl']
+    assert shim is not Impl
+    # The shim class has its own copy of `__init__`, with an adapted docstring.
+    shim_init = vars(shim)['__init__']
+    assert shim_init is not vars(Impl)['__init__']
+    assert 'skimage as ski' in shim_init.__doc__
+    assert type(as_shim(Impl())) is shim
 
 
 def test_returns_shim():
@@ -508,9 +500,9 @@ def test_returns_shim():
     make.__module__ = '_skimage2.tests.example'
     ns = {'Impl': Impl, '__name__': 'skimage.tests.example_returns_shim'}
     adapt_doctests(ns)
-    wrapper = returns_shim(make)
+    wrapper = returns_shim(make, 'skimage.tests.example_returns_shim')
     assert type(wrapper()) is ns['Impl']
-    assert wrapper.__module__ == __name__
+    assert wrapper.__module__ == 'skimage.tests.example_returns_shim'
     assert wrapper.__doc__ == make.__doc__
     assert wrapper.__wrapped__ is make
 
@@ -571,7 +563,7 @@ def test_adapt_doctests_matches_class_hierarchy():
 
     for cls in (Base, Child, GrandChild):
         cls.__module__ = '_skimage2.tests.example'
-    # Parents in another shim module, and listed after their children.
+    # Parents listed after their children.
     ns_base = {'Base': Base, '__name__': 'skimage.tests.example_base'}
     ns = {
         'GrandChild': GrandChild,
@@ -587,19 +579,50 @@ def test_adapt_doctests_matches_class_hierarchy():
     assert not issubclass(ShimBase, ShimChild)
 
 
-def test_adapt_doctests_refuses_missing_parent_shim():
+def test_adapt_doctests_makes_missing_parent_shim():
     class Base:
         pass
 
     class Child(Base):
         pass
 
+    # Both moved to an implementation module with no mirroring shim module.
     for cls in (Base, Child):
-        cls.__module__ = '_skimage2.tests.example'
+        cls.__module__ = '_skimage2.tests.example_moved'
     # The child's module first: `Base` has no shim class yet.
     ns_child = {'Child': Child, '__name__': 'skimage.tests.example_child'}
-    with pytest.raises(TypeError, match='No shim class for'):
-        adapt_doctests(ns_child)
+    with pytest.raises(TypeError, match='exports Base'):
+        adapt_doctests(dict(ns_child))
+    # The base's module first, as a shim module importing it would do.
+    ns_base = {'Base': Base, '__name__': 'skimage.tests.example_base'}
+    adapt_doctests(ns_base)
+    adapt_doctests(ns_child)
+    ShimChild, ShimBase = ns_child['Child'], ns_base['Base']
+    assert ShimChild.__bases__ == (Child, ShimBase)
+    assert ShimChild.__module__ == 'skimage.tests.example_child'
+    assert ShimBase.__module__ == 'skimage.tests.example_base'
+
+
+def test_adapt_doctests_only_own_name_owns():
+    @_as_impl
+    class Impl:
+        def method(self):
+            """>>> import _skimage2 as ski2"""
+
+    # An alias cannot own the shim class, so it needs the owner first.
+    ns_alias = {'Alias': Impl, '__name__': 'skimage.tests.example_alias'}
+    with pytest.raises(TypeError, match='exports Impl'):
+        adapt_doctests(dict(ns_alias))
+    # A later module does not take over ownership.
+    ns_own = {'Impl': Impl, '__name__': 'skimage.tests.example_own'}
+    ns_later = {'Impl': Impl, '__name__': 'skimage.tests.example_later'}
+    for ns in (ns_own, ns_alias, ns_later):
+        adapt_doctests(ns)
+    shim = ns_own['Impl']
+    assert ns_alias['Alias'] is ns_later['Impl'] is shim
+    assert shim.__module__ == 'skimage.tests.example_own'
+    # Copied methods move with the class.
+    assert shim.method.__module__ == 'skimage.tests.example_own'
 
 
 def test_adapt_doctests_does_not_shim_other_bases():
@@ -638,19 +661,80 @@ def test_adapt_doctests_leaves_skimage_classes_unchanged():
     assert ns['Native'] is Native
 
 
-def test_adapt_doctests_keeps_runtime_protocol():
+def test_adapt_doctests_leaves_protocols_unchanged():
     @_as_impl
     @typing.runtime_checkable
     class Proto(typing.Protocol):
         def run(self): ...
 
-    class Impl:
-        def run(self):
-            pass
-
     ns = {'Proto': Proto, '__name__': 'skimage.tests.example_shim'}
     adapt_doctests(ns)
-    assert ns['Proto'] is not Proto
-    assert isinstance(Impl(), ns['Proto'])
-    assert issubclass(Impl, ns['Proto'])
-    assert not isinstance(object(), ns['Proto'])
+    assert ns['Proto'] is Proto
+
+
+@skip_if_pyopt2
+def test_adapt_doctests_renames_class(monkeypatch):
+    monkeypatch.setitem(_doctest_adapters._V2_TO_V1_CLASS_NAMES, 'NewName', 'OldName')
+
+    @_as_impl
+    class NewName:
+        """Renamed class; NewName in prose stays.
+
+        >>> obj = ski2.tests.NewName()
+        >>> NewNameOther = 1
+        >>> isinstance(obj, NewName)
+        >>> obj = arr.NewName
+        """
+
+        def method(self):
+            """>>> ski2.tests.NewName().method()"""
+
+        def plain(self):
+            """No doctests."""
+
+    # The shim module imports the class under its v1 name.
+    ns = {'OldName': NewName, '__name__': 'skimage.tests.example_renamed'}
+    adapt_doctests(ns)
+    shim = ns['OldName']
+    assert shim.__name__ == shim.__qualname__ == 'OldName'
+    # The module exporting the v1 name owns the shim class.
+    assert shim.__module__ == 'skimage.tests.example_renamed'
+    # Doctests use the v1 name where it is called or its attributes are taken;
+    # prose, longer names and other mentions stay.  cleandoc normalises docstring
+    # indentation across Python versions.
+    assert inspect.cleandoc(shim.__doc__) == inspect.cleandoc(
+        """\
+        Renamed class; NewName in prose stays.
+
+        >>> obj = ski.tests.OldName()
+        >>> NewNameOther = 1
+        >>> isinstance(obj, NewName)
+        >>> obj = arr.NewName
+        """
+    )
+    assert shim.method.__doc__ == '>>> ski.tests.OldName().method()'
+    assert shim.method.__qualname__ == 'OldName.method'
+    assert 'plain' not in vars(shim)  # No copy, so no rename.
+    # The implementation is unchanged.
+    assert NewName.__name__ == 'NewName'
+    assert NewName.method.__qualname__.endswith('<locals>.NewName.method')
+    assert type(as_shim(NewName())) is shim
+
+
+def test_adapt_doctests_rename_new_name_does_not_own(monkeypatch):
+    monkeypatch.setitem(_doctest_adapters._V2_TO_V1_CLASS_NAMES, 'NewName', 'OldName')
+
+    @_as_impl
+    class NewName:
+        pass
+
+    # A shim module that imports the class under its `_skimage2` name cannot
+    # own it.
+    ns_new = {'NewName': NewName, '__name__': 'skimage.tests.example_new_name'}
+    with pytest.raises(TypeError, match='exports OldName'):
+        adapt_doctests(dict(ns_new))
+    ns_old = {'OldName': NewName, '__name__': 'skimage.tests.example_old_name'}
+    adapt_doctests(ns_old)
+    adapt_doctests(ns_new)
+    assert ns_new['NewName'] is ns_old['OldName']
+    assert ns_old['OldName'].__module__ == 'skimage.tests.example_old_name'
